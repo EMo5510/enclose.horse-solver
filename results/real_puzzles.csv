@@ -1,2 +1,46 @@
-file,name,size,grass,k,bonus,optimal,bnb_score,bnb_time,bnb_nodes,mc_score,mc_time,mc_nodes
-2026-10-23.json,Mini Tetrominos III,11x10,69,8,costlywalls,28,28,33.12303541699657,1323508,28,41.87994158299989,1192405
+file,name,size,grass,k,bonus,optimal,algorithm,kind,score,finished,time,nodes
+2025-12-30.json,Inspiration,19x15,170,10,,68,dfs,exact,1,False,60.19275629200274,369728
+2025-12-30.json,Inspiration,19x15,170,10,,68,bnb,exact,36,False,60.003502749998006,540608
+2025-12-30.json,Inspiration,19x15,170,10,,68,bnb_mincut,exact,36,False,60.00297316600336,468544
+2025-12-30.json,Inspiration,19x15,170,10,,68,ucs,exact,,False,60.17150799999945,40000
+2025-12-30.json,Inspiration,19x15,170,10,,68,astar,exact,,False,60.18119941599434,40960
+2025-12-30.json,Inspiration,19x15,170,10,,68,bnb_fast,exact,52,False,60.00274779100437,935616
+2025-12-30.json,Inspiration,19x15,170,10,,68,beam_bnb,exact,68,False,60.00184229199658,899759
+2025-12-30.json,Inspiration,19x15,170,10,,68,greedy,approx,1,True,0.049147583995363675,103
+2025-12-30.json,Inspiration,19x15,170,10,,68,beam,approx,68,True,1.5091718750045402,4399
+2026-02-23.json,Classic,16x18,171,11,,91,dfs,exact,10,False,60.38886195801024,381888
+2026-02-23.json,Classic,16x18,171,11,,91,bnb,exact,61,False,60.00327608300722,683648
+2026-02-23.json,Classic,16x18,171,11,,91,bnb_mincut,exact,61,False,60.00413195899455,557824
+2026-02-23.json,Classic,16x18,171,11,,91,ucs,exact,,False,60.314229166993755,37312
+2026-02-23.json,Classic,16x18,171,11,,91,astar,exact,,False,60.20318966699415,32768
+2026-02-23.json,Classic,16x18,171,11,,91,bnb_fast,exact,68,False,60.00465929201164,681024
+2026-02-23.json,Classic,16x18,171,11,,91,beam_bnb,exact,73,False,60.00056445799419,661935
+2026-02-23.json,Classic,16x18,171,11,,91,greedy,approx,48,True,0.05835120800475124,123
+2026-02-23.json,Classic,16x18,171,11,,91,beam,approx,73,True,2.0759181670000544,5551
+2026-03-22.json,Classic II,16x16,147,10,,87,dfs,exact,66,False,60.21068016599747,419136
+2026-03-22.json,Classic II,16x16,147,10,,87,bnb,exact,39,False,60.000671250003506,695744
+2026-03-22.json,Classic II,16x16,147,10,,87,bnb_mincut,exact,39,False,60.0018196250021,572544
+2026-03-22.json,Classic II,16x16,147,10,,87,ucs,exact,,False,60.157850458010216,35648
+2026-03-22.json,Classic II,16x16,147,10,,87,astar,exact,,False,60.158213540998986,38848
+2026-03-22.json,Classic II,16x16,147,10,,87,bnb_fast,exact,75,False,60.00263183300558,864896
+2026-03-22.json,Classic II,16x16,147,10,,87,beam_bnb,exact,75,False,60.00649600000179,840374
+2026-03-22.json,Classic II,16x16,147,10,,87,greedy,approx,56,True,0.04111416700470727,117
+2026-03-22.json,Classic II,16x16,147,10,,87,beam,approx,70,True,1.5341025829984574,5046
+2026-06-02.json,Squiggly,12x12,81,9,lovebirds,46,dfs,exact,46,False,62.11440449999645,1822720
+2026-06-02.json,Squiggly,12x12,81,9,lovebirds,46,bnb,exact,45,False,60.00567683301051,1487680
+2026-06-02.json,Squiggly,12x12,81,9,lovebirds,46,bnb_mincut,exact,43,False,60.00603233301081,939264
+2026-06-02.json,Squiggly,12x12,81,9,lovebirds,46,ucs,exact,,False,60.81101166699955,223936
+2026-06-02.json,Squiggly,12x12,81,9,lovebirds,46,astar,exact,46,True,46.896415292008896,156224
+2026-06-02.json,Squiggly,12x12,81,9,lovebirds,46,bnb_fast,exact,46,True,3.4483775830012746,205821
+2026-06-02.json,Squiggly,12x12,81,9,lovebirds,46,beam_bnb,exact,46,True,3.434752125001978,202483
+2026-06-02.json,Squiggly,12x12,81,9,lovebirds,46,greedy,approx,25,True,0.00870766599837225,68
+2026-06-02.json,Squiggly,12x12,81,9,lovebirds,46,beam,approx,45,True,0.12072620799881406,2234
+2026-10-23.json,Mini Tetrominos III,11x10,69,8,costlywalls,28,dfs,exact,28,True,51.32014920799702,1360438
+2026-10-23.json,Mini Tetrominos III,11x10,69,8,costlywalls,28,bnb,exact,28,True,49.05730004199722,1323508
+2026-10-23.json,Mini Tetrominos III,11x10,69,8,costlywalls,28,bnb_mincut,exact,28,True,59.500447541999165,1192405
+2026-10-23.json,Mini Tetrominos III,11x10,69,8,costlywalls,28,ucs,exact,,False,60.401610832996084,419072
+2026-10-23.json,Mini Tetrominos III,11x10,69,8,costlywalls,28,astar,exact,,False,60.39192195898795,403968
+2026-10-23.json,Mini Tetrominos III,11x10,69,8,costlywalls,28,bnb_fast,exact,28,True,7.8532830420008395,653639
+2026-10-23.json,Mini Tetrominos III,11x10,69,8,costlywalls,28,beam_bnb,exact,28,True,7.980773000002955,655815
+2026-10-23.json,Mini Tetrominos III,11x10,69,8,costlywalls,28,greedy,approx,16,True,0.006032624994986691,56
+2026-10-23.json,Mini Tetrominos III,11x10,69,8,costlywalls,28,beam,approx,27,True,0.1396736669994425,2525

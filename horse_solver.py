@@ -130,7 +130,7 @@ def brute_force(p):
                 best_score, best_walls = len(region), set(walls)
     return best_score, best_walls
 
-def branch_and_bound(p, use_mincut=True, max_nodes=None):
+def branch_and_bound(p, use_mincut=True, max_nodes=None, time_limit=None):
     """
     Key ideas:
       * Adding a wall can only shrink the horse's region, so the current region size
@@ -139,17 +139,16 @@ def branch_and_bound(p, use_mincut=True, max_nodes=None):
         this particular shortest escape path. Branching only on those cells is
         complete and keeps the branching factor small.
     """
-    best = {"score": 0, "walls": None, "nodes": 0}
+    best = {"score": 0, "walls": None}
     visited = set()
+    budget = Budget(max_nodes, time_limit)
 
     def search(walls):
         key = frozenset(walls)
         if key in visited:
             return
         visited.add(key)
-        best["nodes"] += 1
-        if max_nodes and best["nodes"] > max_nodes:
-            raise SearchLimit(best["nodes"], best["score"] or None)
+        budget.tick(best["score"])
 
         region, escaped = reachable(p, walls)
         if len(region) <= best["score"]:        # bound: can't beat the best
@@ -169,7 +168,7 @@ def branch_and_bound(p, use_mincut=True, max_nodes=None):
                 search(walls | {cell})
 
     search(frozenset())
-    return best["score"], best["walls"], best["nodes"]
+    return best["score"], best["walls"], budget.nodes
 
 def min_cut_exceeds(p, walls, limit):
     INF = float("inf")
@@ -227,6 +226,29 @@ def min_cut_exceeds(p, walls, limit):
     return True                          # found limit+1 disjoint escape routes
 
 
+# ---------- Search limits (shared by every search) ----------
+
+class SearchLimit(Exception):
+    """Raised when a search runs past its node or time limit.
+    args = (states expanded, best score found so far or None)."""
+
+
+class Budget:
+    """Counts expanded states and raises SearchLimit past max_nodes or time_limit (s)."""
+
+    def __init__(self, max_nodes=None, time_limit=None):
+        self.nodes = 0
+        self.max_nodes = max_nodes
+        self.deadline = time.perf_counter() + time_limit if time_limit else None
+
+    def tick(self, best_score=None):
+        self.nodes += 1
+        if self.max_nodes and self.nodes > self.max_nodes:
+            raise SearchLimit(self.nodes, best_score or None)
+        if self.deadline and not self.nodes & 63 and time.perf_counter() > self.deadline:
+            raise SearchLimit(self.nodes, best_score or None)
+
+
 # ---------- Faster branch and bound ----------
 #
 # Same search as branch_and_bound, with four speedups:
@@ -240,29 +262,37 @@ def min_cut_exceeds(p, walls, limit):
 #   4. Branch on the escape path with the FEWEST wallable cells (0-1 BFS), and work on
 #      flat integer arrays instead of (r, c) tuples and sets.
 
-def branch_and_bound_fast(p, max_nodes=None):
-    h, w = p.h, p.w
-    n = h * w
-    horse = p.horse[0] * w + p.horse[1]
-    open_ = [p.grid[i // w][i % w] != WATER for i in range(n)]
-    grass = [p.grid[i // w][i % w] == GRASS for i in range(n)]
-    border = [p.on_border((i // w, i % w)) for i in range(n)]
-    nbrs = []
-    for i in range(n):
-        r, c = divmod(i, w)
-        nbrs.append([(r + dr) * w + (c + dc) for dr, dc in DIRS
-                     if 0 <= r + dr < h and 0 <= c + dc < w and open_[(r + dr) * w + (c + dc)]])
+BIG = 1 << 30
 
-    wall = bytearray(n)       # 1 = wall placed
-    forbid = bytearray(n)     # 1 = must stay open in this subtree
-    best = {"score": 0, "walls": None, "nodes": 0}
-    BIG = 1 << 30
 
-    def flood():
+class FastGrid:
+    """The puzzle as flat arrays: cell (r, c) is index r * w + c. Wall and forbid
+    sets are bytearrays of length n (1 = walled / must stay open)."""
+
+    def __init__(self, p):
+        h, w = p.h, p.w
+        self.w = w
+        self.n = n = h * w
+        self.horse = p.horse[0] * w + p.horse[1]
+        self.open = open_ = [p.grid[i // w][i % w] != WATER for i in range(n)]
+        self.grass = [p.grid[i // w][i % w] == GRASS for i in range(n)]
+        self.border = [p.on_border(divmod(i, w)) for i in range(n)]
+        self.nbrs = []
+        for i in range(n):
+            r, c = divmod(i, w)
+            self.nbrs.append([(r + dr) * w + (c + dc) for dr, dc in DIRS
+                              if 0 <= r + dr < h and 0 <= c + dc < w
+                              and open_[(r + dr) * w + (c + dc)]])
+
+    def cells(self, wall):
+        return {divmod(i, self.w) for i in range(self.n) if wall[i]}
+
+    def flood(self, wall):
         """(region size, number of border cells reached)."""
-        seen = bytearray(n)
-        seen[horse] = 1
-        stack = [horse]
+        nbrs, border = self.nbrs, self.border
+        seen = bytearray(self.n)
+        seen[self.horse] = 1
+        stack = [self.horse]
         size = nb = 0
         while stack:
             i = stack.pop()
@@ -274,13 +304,14 @@ def branch_and_bound_fast(p, max_nodes=None):
                     stack.append(j)
         return size, nb
 
-    def cheapest_path():
+    def cheapest_path(self, wall, forbid):
         """Wallable cells on an escape path using as few wallable cells as possible
-        (0-1 BFS). Returned nearest-the-border first."""
-        dist = [BIG] * n
-        parent = [-1] * n
-        dist[horse] = 0
-        dq = deque([horse])
+        (0-1 BFS). Returned nearest-the-border first; [] if there is no such path."""
+        grass, border, nbrs = self.grass, self.border, self.nbrs
+        dist = [BIG] * self.n
+        parent = [-1] * self.n
+        dist[self.horse] = 0
+        dq = deque([self.horse])
         while dq:
             i = dq.popleft()
             if border[i]:
@@ -301,16 +332,22 @@ def branch_and_bound_fast(p, max_nodes=None):
                     (dq.appendleft if cost == 0 else dq.append)(j)
         return []
 
-    def cut_exceeds(limit):
-        """True if more than `limit` walls are needed to separate horse from border.
-        Node-split max flow: node 2i = in, 2i+1 = out, sink = 2n."""
-        if border[horse]:
-            return True
-        node_cap = [1 if (grass[i] and not forbid[i]) else BIG for i in range(n)]
+    def cut_exceeds(self, wall, forbid, limit):
+        """True if more than `limit` walls are needed to separate horse from border."""
+        return self.max_flow(wall, forbid, limit) is None
+
+    def max_flow(self, wall, forbid, limit):
+        """Max flow from the horse to the border, where each wallable cell has capacity
+        1 and every other cell is uncuttable. Returns None if the flow (= the fewest
+        walls that enclose the horse) exceeds `limit`, else (node_flow, edge_flow).
+        Node-split graph: node 2i = in, 2i+1 = out, sink = 2n."""
+        grass, border, nbrs, n = self.grass, self.border, self.nbrs, self.n
+        if border[self.horse]:
+            return None
         node_flow = [0] * n
         edge_flow = {}            # (i, j) -> flow on out_i -> in_j
         sink = 2 * n
-        src = 2 * horse + 1
+        src = 2 * self.horse + 1
         for _ in range(limit + 1):
             parent = {src: -1}
             q = deque([src])
@@ -332,7 +369,8 @@ def branch_and_bound_fast(p, max_nodes=None):
                             parent[v] = u
                             q.append(v)
                 else:                                        # in_i
-                    if node_flow[i] < node_cap[i] and (u + 1) not in parent:
+                    cap = 1 if (grass[i] and not forbid[i]) else BIG
+                    if node_flow[i] < cap and (u + 1) not in parent:
                         parent[u + 1] = u
                         q.append(u + 1)
                     for j in nbrs[i]:
@@ -341,7 +379,7 @@ def branch_and_bound_fast(p, max_nodes=None):
                             parent[v] = u                    # undo flow out_j -> in_i
                             q.append(v)
             if not found:
-                return False
+                return node_flow, edge_flow
             v = sink
             while parent[v] != -1:
                 u = parent[v]
@@ -355,25 +393,70 @@ def branch_and_bound_fast(p, max_nodes=None):
                         k = (v >> 1, u >> 1)
                         edge_flow[k] -= 1
                 v = u
-        return True
+        return None
+
+    def far_cut(self, wall, forbid, flows):
+        """Given a max flow, the minimum cut that leaves the horse the LARGEST region:
+        cut just in front of every node that can still reach the border in the
+        residual graph. Returns the cells to wall."""
+        grass, border, nbrs, n = self.grass, self.border, self.nbrs, self.n
+        node_flow, edge_flow = flows
+        reach = bytearray(2 * n)          # can reach the sink in the residual graph
+        stack = []
+        for i in range(n):
+            if border[i] and self.open[i] and not wall[i]:
+                reach[2 * i + 1] = 1
+                stack.append(2 * i + 1)
+        while stack:
+            v = stack.pop()
+            i = v >> 1
+            if v & 1:                                        # into out_i
+                cap = 1 if (grass[i] and not forbid[i]) else BIG
+                if node_flow[i] < cap and not reach[v - 1]:
+                    reach[v - 1] = 1
+                    stack.append(v - 1)
+                for j in nbrs[i]:
+                    if not wall[j] and edge_flow.get((i, j), 0) > 0 and not reach[2 * j]:
+                        reach[2 * j] = 1
+                        stack.append(2 * j)
+            else:                                            # into in_i
+                if node_flow[i] > 0 and not reach[v + 1]:
+                    reach[v + 1] = 1
+                    stack.append(v + 1)
+                for j in nbrs[i]:
+                    if not wall[j] and not reach[2 * j + 1]:
+                        reach[2 * j + 1] = 1
+                        stack.append(2 * j + 1)
+        return [i for i in range(n)
+                if not wall[i] and reach[2 * i + 1] and not reach[2 * i]]
+
+
+def branch_and_bound_fast(p, max_nodes=None, time_limit=None, incumbent=None):
+    """Exact. On hitting max_nodes or time_limit it raises SearchLimit carrying the
+    best score found so far, so it doubles as an anytime solver. `incumbent` is an
+    optional (score, walls) already known, e.g. from beam search: the search then
+    only looks for strictly better enclosures, which lets the bound prune earlier."""
+    g = FastGrid(p)
+    wall = bytearray(g.n)
+    forbid = bytearray(g.n)
+    best = {"score": 0, "walls": None}
+    if incumbent and incumbent[1] is not None:
+        best["score"], best["walls"] = incumbent[0], set(incumbent[1])
+    budget = Budget(max_nodes, time_limit)
 
     def search(walls_used):
-        best["nodes"] += 1
-        if max_nodes and best["nodes"] > max_nodes:
-            raise SearchLimit(best["nodes"], best["score"] or None)
-        size, nb = flood()
+        budget.tick(best["score"])
+        size, nb = g.flood(wall)
         if size - nb <= best["score"]:                       # bound
             return
         if nb == 0:                                          # enclosed
-            best["score"] = size
-            best["walls"] = {divmod(i, w) for i in range(n) if wall[i]}
+            best["score"], best["walls"] = size, g.cells(wall)
             return
         remaining = p.k - walls_used
-        if remaining == 0 or cut_exceeds(remaining):
+        if remaining == 0 or g.cut_exceeds(wall, forbid, remaining):
             return
-        path = cheapest_path()
         newly_forbidden = []
-        for i in path:
+        for i in g.cheapest_path(wall, forbid):
             wall[i] = 1
             search(walls_used + 1)
             wall[i] = 0
@@ -383,7 +466,90 @@ def branch_and_bound_fast(p, max_nodes=None):
             forbid[i] = 0
 
     search(0)
-    return best["score"], best["walls"], best["nodes"]
+    return best["score"], best["walls"], budget.nodes
+
+
+# ---------- Approximate: beam search (greedy = width 1) ----------
+#
+# Builds wall sets one wall at a time like the exact searches, but keeps only the
+# `width` most promising partial wall sets at each depth. A partial wall set is scored
+# by COMPLETING it: run max flow with the walls that are left and wall the minimum cut
+# that leaves the horse the largest region (FastGrid.far_cut). That completion is a
+# real enclosure, so every scored state is also a candidate answer. States whose min
+# cut needs more walls than remain, or whose bound can't beat the best, are dropped.
+# At most k levels of at most width * (path length) children, so it runs in
+# polynomial time but can miss the optimum.
+
+def beam_search(p, width=50, max_nodes=None, time_limit=None):
+    g = FastGrid(p)
+    no_forbid = bytearray(g.n)
+    best = [0, None]
+    nodes = 0
+
+    def complete(wall, remaining):
+        """Size of the largest-region min-cut completion (recorded as a candidate),
+        or None if `remaining` walls can't enclose the horse."""
+        flows = g.max_flow(wall, no_forbid, remaining)
+        if flows is None:
+            return None
+        cut = g.far_cut(wall, no_forbid, flows)
+        for i in cut:
+            wall[i] = 1
+        size, nb = g.flood(wall)
+        if nb == 0 and size > best[0]:
+            best[0], best[1] = size, g.cells(wall)
+        for i in cut:
+            wall[i] = 0
+        return size
+
+    if complete(bytearray(g.n), p.k) is None:
+        return 0, None, 1
+    beam = [frozenset()]
+    for depth in range(p.k):
+        children = {}
+        for walls in beam:
+            wall = bytearray(g.n)
+            for i in walls:
+                wall[i] = 1
+            for i in g.cheapest_path(wall, no_forbid):
+                child = walls | {i}
+                if child in children:
+                    continue
+                wall[i] = 1
+                size, nb = g.flood(wall)
+                nodes += 1
+                if nb == 0:
+                    if size > best[0]:
+                        best[0], best[1] = size, g.cells(wall)
+                elif size - nb > best[0] and depth + 1 < p.k:
+                    done = complete(wall, p.k - depth - 1)
+                    if done is not None:
+                        children[child] = (done, size - nb, -len(children))
+                wall[i] = 0
+        beam = heapq.nlargest(width, children, key=children.get)
+        if not beam:
+            break
+    return best[0], best[1], nodes
+
+
+def beam_then_bnb(p, max_nodes=None, time_limit=None, width=50):
+    """Hybrid: beam search for a good enclosure fast, then exact B&B starting from it.
+    Still exact when it finishes; when it hits a limit it is never worse than beam."""
+    start = time.perf_counter()
+    score, walls, beam_nodes = beam_search(p, width)
+    rest = None
+    if time_limit:
+        rest = max(time_limit - (time.perf_counter() - start), 1e-3)
+    try:
+        s, w, nodes = branch_and_bound_fast(p, max_nodes, rest, incumbent=(score, walls))
+    except SearchLimit as e:
+        raise SearchLimit(beam_nodes + e.args[0], max(e.args[1] or 0, score) or None)
+    return s, w, beam_nodes + nodes
+
+
+def greedy(p, max_nodes=None, time_limit=None):
+    """Beam search with width 1: always keep the single best-looking wall set."""
+    return beam_search(p, width=1)
 
 
 # ---------- Classic search algorithms (DFS, UCS, A*) ----------
@@ -397,26 +563,20 @@ def branch_and_bound_fast(p, max_nodes=None):
 #             is (starting region - final region). The cheapest goal is the
 #             biggest enclosure, which is what makes UCS and A* optimal here.
 
-class SearchLimit(Exception):
-    """Raised when a search expands more than max_nodes states.
-    args = (states expanded, best score found so far or None)."""
-
-
 def successors(p, walls):
     path = escape_path(p, walls)
     return [walls | {cell} for cell in path if cell in p.grass]
 
 
-def dfs(p, max_nodes=None):
+def dfs(p, max_nodes=None, time_limit=None):
     """Exhaustive depth-first search keeping the best enclosure (no bound, unlike B&B)."""
-    best_score, best_walls, nodes = 0, None, 0
+    best_score, best_walls = 0, None
+    budget = Budget(max_nodes, time_limit)
     start = frozenset()
     stack, seen = [start], {start}
     while stack:
         walls = stack.pop()
-        nodes += 1
-        if max_nodes and nodes > max_nodes:
-            raise SearchLimit(nodes, best_score or None)
+        budget.tick(best_score)
         region, escaped = reachable(p, walls)
         if not escaped:
             if len(region) > best_score:
@@ -428,7 +588,7 @@ def dfs(p, max_nodes=None):
             if child not in seen:
                 seen.add(child)
                 stack.append(child)
-    return best_score, best_walls, nodes
+    return best_score, best_walls, budget.nodes
 
 
 def h_zero(p, region, escaped):
@@ -445,7 +605,7 @@ def h_border(p, region, escaped):
     return sum(1 for cell in region if p.on_border(cell))
 
 
-def best_first(p, heuristic, max_nodes=None):
+def best_first(p, heuristic, max_nodes=None, time_limit=None):
     """A* with f = g + h. With h_zero this is uniform cost search."""
     start = frozenset()
     region, escaped = reachable(p, start)
@@ -453,15 +613,13 @@ def best_first(p, heuristic, max_nodes=None):
     tie = itertools.count()                      # FIFO among equal f values
     frontier = [(heuristic(p, region, escaped), next(tie), start)]
     seen = {start}               # g depends only on the state, so dedupe on generation
-    nodes = 0
+    budget = Budget(max_nodes, time_limit)
     while frontier:
         _, _, walls = heapq.heappop(frontier)
-        nodes += 1
-        if max_nodes and nodes > max_nodes:
-            raise SearchLimit(nodes, None)       # no enclosure found yet
+        budget.tick(None)                        # no enclosure found yet
         region, escaped = reachable(p, walls)
         if not escaped:                          # goal test on pop -> optimal
-            return len(region), set(walls), nodes
+            return len(region), set(walls), budget.nodes
         if len(walls) == p.k:
             continue
         for child in successors(p, walls):
@@ -472,15 +630,15 @@ def best_first(p, heuristic, max_nodes=None):
             g = total - len(child_region)
             heapq.heappush(frontier, (g + heuristic(p, child_region, child_escaped),
                                       next(tie), child))
-    return 0, None, nodes                        # no enclosure possible
+    return 0, None, budget.nodes                 # no enclosure possible
 
 
-def ucs(p, max_nodes=None):
-    return best_first(p, h_zero, max_nodes)
+def ucs(p, max_nodes=None, time_limit=None):
+    return best_first(p, h_zero, max_nodes, time_limit)
 
 
-def astar(p, max_nodes=None):
-    return best_first(p, h_border, max_nodes)
+def astar(p, max_nodes=None, time_limit=None):
+    return best_first(p, h_border, max_nodes, time_limit)
 
 
 def render(p, walls):
