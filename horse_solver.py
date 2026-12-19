@@ -1,6 +1,4 @@
 """
-Starter solver for enclose.horse.
-
 Puzzle file format (plain text):
     first line: the wall budget k
     remaining lines: the grid
@@ -33,11 +31,10 @@ class Puzzle:
                           if grid[r][c] == HORSE)
         self.grass = {(r, c) for r in range(self.h) for c in range(self.w)
                       if grid[r][c] == GRASS}
-        self.name = self.optimal = self.bonus = None  # set when loaded from JSON
+        self.name = self.optimal = self.bonus = None  
 
     @staticmethod
     def load(path):
-        """Load a .txt puzzle, or a .json response saved from the enclose.horse API."""
         if path.endswith(".json"):
             return Puzzle.load_json(path)
         with open(path) as f:
@@ -131,14 +128,6 @@ def brute_force(p):
     return best_score, best_walls
 
 def branch_and_bound(p, use_mincut=True, max_nodes=None, time_limit=None):
-    """
-    Key ideas:
-      * Adding a wall can only shrink the horse's region, so the current region size
-        is an upper bound on any completion -> prune if it can't beat the best so far.
-      * Any valid solution must block EVERY escape route, so it must put a wall on
-        this particular shortest escape path. Branching only on those cells is
-        complete and keeps the branching factor small.
-    """
     best = {"score": 0, "walls": None}
     visited = set()
     budget = Budget(max_nodes, time_limit)
@@ -151,12 +140,12 @@ def branch_and_bound(p, use_mincut=True, max_nodes=None, time_limit=None):
         budget.tick(best["score"])
 
         region, escaped = reachable(p, walls)
-        if len(region) <= best["score"]:        # bound: can't beat the best
+        if len(region) <= best["score"]:       
             return
-        if not escaped:                          # valid enclosure
+        if not escaped:                     
             best["score"], best["walls"] = len(region), set(walls)
-            return                               # more walls can only shrink it
-        if len(walls) == p.k:                    # out of walls, horse still escapes
+            return                              
+        if len(walls) == p.k:                    
             return
 
         if use_mincut and min_cut_exceeds(p, walls, p.k - len(walls)):
@@ -164,7 +153,7 @@ def branch_and_bound(p, use_mincut=True, max_nodes=None, time_limit=None):
 
         path = escape_path(p, walls)
         for cell in path:
-            if cell in p.grass:                  # can't wall water or the horse
+            if cell in p.grass:                
                 search(walls | {cell})
 
     search(frozenset())
@@ -172,7 +161,6 @@ def branch_and_bound(p, use_mincut=True, max_nodes=None, time_limit=None):
 
 def min_cut_exceeds(p, walls, limit):
     INF = float("inf")
-    """True if more than `limit` walls are needed to cut the horse off from the border."""
     if p.on_border(p.horse):
         return True
     SOURCE, SINK = ("out", p.horse), "SINK"
@@ -188,25 +176,25 @@ def min_cut_exceeds(p, walls, limit):
         if b == SINK:
             return INF if p.on_border(a[1]) else 0
         if a[0] == "in" and b[0] == "out" and a[1] == b[1]:
-            return 1                     # walling this cell costs 1
+            return 1                
         if a[0] == "out" and b[0] == "in" and a[1] != b[1]:
-            return INF                   # moving between adjacent cells
-        return 0                         # reverse edge (only usable to undo flow)
+            return INF                   
+        return 0                        
 
     def residual_edges(node):
         kind, cell = node
         if kind == "in":
             yield ("out", cell)
             for n in open_neighbours(cell):
-                yield ("out", n)         # undo flow n -> cell
+                yield ("out", n)         
         else:
-            yield ("in", cell)           # undo flow through this cell
+            yield ("in", cell)        
             for n in open_neighbours(cell):
                 yield ("in", n)
             if p.on_border(cell):
                 yield SINK
 
-    for _ in range(limit + 1):           # each augmenting path = one more disjoint escape route
+    for _ in range(limit + 1):          
         parent = {SOURCE: None}
         queue = deque([SOURCE])
         while queue and SINK not in parent:
@@ -216,14 +204,14 @@ def min_cut_exceeds(p, walls, limit):
                     parent[nxt] = node
                     queue.append(nxt)
         if SINK not in parent:
-            return False                 # max flow (= min cut) <= limit
+            return False             
         node = SINK
         while parent[node] is not None:
             prev = parent[node]
             flow[(prev, node)] = flow.get((prev, node), 0) + 1
             flow[(node, prev)] = flow.get((node, prev), 0) - 1
             node = prev
-    return True                          # found limit+1 disjoint escape routes
+    return True                     
 
 
 # ---------- Search limits (shared by every search) ----------
@@ -234,7 +222,6 @@ class SearchLimit(Exception):
 
 
 class Budget:
-    """Counts expanded states and raises SearchLimit past max_nodes or time_limit (s)."""
 
     def __init__(self, max_nodes=None, time_limit=None):
         self.nodes = 0
@@ -248,22 +235,7 @@ class Budget:
         if self.deadline and not self.nodes & 63 and time.perf_counter() > self.deadline:
             raise SearchLimit(self.nodes, best_score or None)
 
-
-# ---------- Faster branch and bound ----------
-#
-# Same search as branch_and_bound, with four speedups:
-#   1. No duplicate states. When branching on path cells c1..cm, branch i walls ci
-#      and FORBIDS walling c1..c(i-1) for the rest of that subtree. Every wall set is
-#      generated at most once, so the visited set is gone.
-#   2. Forbidden cells get infinite capacity in the min cut, which makes pruning much
-#      stronger deeper in the tree.
-#   3. Tighter bound: reachable border cells can never be in the final enclosure, so
-#      the best possible score is |region| - |reachable border cells|.
-#   4. Branch on the escape path with the FEWEST wallable cells (0-1 BFS), and work on
-#      flat integer arrays instead of (r, c) tuples and sets.
-
 BIG = 1 << 30
-
 
 class FastGrid:
     """The puzzle as flat arrays: cell (r, c) is index r * w + c. Wall and forbid
@@ -337,15 +309,11 @@ class FastGrid:
         return self.max_flow(wall, forbid, limit) is None
 
     def max_flow(self, wall, forbid, limit):
-        """Max flow from the horse to the border, where each wallable cell has capacity
-        1 and every other cell is uncuttable. Returns None if the flow (= the fewest
-        walls that enclose the horse) exceeds `limit`, else (node_flow, edge_flow).
-        Node-split graph: node 2i = in, 2i+1 = out, sink = 2n."""
         grass, border, nbrs, n = self.grass, self.border, self.nbrs, self.n
         if border[self.horse]:
             return None
         node_flow = [0] * n
-        edge_flow = {}            # (i, j) -> flow on out_i -> in_j
+        edge_flow = {}           
         sink = 2 * n
         src = 2 * self.horse + 1
         for _ in range(limit + 1):
@@ -355,20 +323,20 @@ class FastGrid:
             while q and not found:
                 u = q.popleft()
                 i = u >> 1
-                if u & 1:                                    # out_i
+                if u & 1:                              
                     if border[i]:
                         parent[sink] = u
                         found = True
                         break
                     if node_flow[i] > 0 and (u - 1) not in parent:
-                        parent[u - 1] = u                    # undo flow through i
+                        parent[u - 1] = u                  
                         q.append(u - 1)
                     for j in nbrs[i]:
                         v = 2 * j
                         if not wall[j] and v not in parent:
                             parent[v] = u
                             q.append(v)
-                else:                                        # in_i
+                else:                                  
                     cap = 1 if (grass[i] and not forbid[i]) else BIG
                     if node_flow[i] < cap and (u + 1) not in parent:
                         parent[u + 1] = u
@@ -376,7 +344,7 @@ class FastGrid:
                     for j in nbrs[i]:
                         v = 2 * j + 1
                         if v not in parent and edge_flow.get((j, i), 0) > 0:
-                            parent[v] = u                    # undo flow out_j -> in_i
+                            parent[v] = u                  
                             q.append(v)
             if not found:
                 return node_flow, edge_flow
@@ -384,24 +352,21 @@ class FastGrid:
             while parent[v] != -1:
                 u = parent[v]
                 if v != sink:
-                    if u >> 1 == v >> 1:                     # in/out of the same cell
+                    if u >> 1 == v >> 1:                    
                         node_flow[u >> 1] += 1 if v & 1 else -1
-                    elif u & 1:                              # out_i -> in_j (forward)
+                    elif u & 1:                              
                         k = (u >> 1, v >> 1)
                         edge_flow[k] = edge_flow.get(k, 0) + 1
-                    else:                                    # in_i -> out_j (undo)
+                    else:                                  
                         k = (v >> 1, u >> 1)
                         edge_flow[k] -= 1
                 v = u
         return None
 
     def far_cut(self, wall, forbid, flows):
-        """Given a max flow, the minimum cut that leaves the horse the LARGEST region:
-        cut just in front of every node that can still reach the border in the
-        residual graph. Returns the cells to wall."""
         grass, border, nbrs, n = self.grass, self.border, self.nbrs, self.n
         node_flow, edge_flow = flows
-        reach = bytearray(2 * n)          # can reach the sink in the residual graph
+        reach = bytearray(2 * n)        
         stack = []
         for i in range(n):
             if border[i] and self.open[i] and not wall[i]:
@@ -410,7 +375,7 @@ class FastGrid:
         while stack:
             v = stack.pop()
             i = v >> 1
-            if v & 1:                                        # into out_i
+            if v & 1:                                  
                 cap = 1 if (grass[i] and not forbid[i]) else BIG
                 if node_flow[i] < cap and not reach[v - 1]:
                     reach[v - 1] = 1
@@ -419,7 +384,7 @@ class FastGrid:
                     if not wall[j] and edge_flow.get((i, j), 0) > 0 and not reach[2 * j]:
                         reach[2 * j] = 1
                         stack.append(2 * j)
-            else:                                            # into in_i
+            else:                                         
                 if node_flow[i] > 0 and not reach[v + 1]:
                     reach[v + 1] = 1
                     stack.append(v + 1)
@@ -432,10 +397,6 @@ class FastGrid:
 
 
 def branch_and_bound_fast(p, max_nodes=None, time_limit=None, incumbent=None):
-    """Exact. On hitting max_nodes or time_limit it raises SearchLimit carrying the
-    best score found so far, so it doubles as an anytime solver. `incumbent` is an
-    optional (score, walls) already known, e.g. from beam search: the search then
-    only looks for strictly better enclosures, which lets the bound prune earlier."""
     g = FastGrid(p)
     wall = bytearray(g.n)
     forbid = bytearray(g.n)
@@ -447,9 +408,9 @@ def branch_and_bound_fast(p, max_nodes=None, time_limit=None, incumbent=None):
     def search(walls_used):
         budget.tick(best["score"])
         size, nb = g.flood(wall)
-        if size - nb <= best["score"]:                       # bound
+        if size - nb <= best["score"]:                   
             return
-        if nb == 0:                                          # enclosed
+        if nb == 0:                                         
             best["score"], best["walls"] = size, g.cells(wall)
             return
         remaining = p.k - walls_used
@@ -460,25 +421,13 @@ def branch_and_bound_fast(p, max_nodes=None, time_limit=None, incumbent=None):
             wall[i] = 1
             search(walls_used + 1)
             wall[i] = 0
-            forbid[i] = 1                                    # later siblings keep i open
+            forbid[i] = 1                               
             newly_forbidden.append(i)
         for i in newly_forbidden:
             forbid[i] = 0
 
     search(0)
     return best["score"], best["walls"], budget.nodes
-
-
-# ---------- Approximate: beam search (greedy = width 1) ----------
-#
-# Builds wall sets one wall at a time like the exact searches, but keeps only the
-# `width` most promising partial wall sets at each depth. A partial wall set is scored
-# by COMPLETING it: run max flow with the walls that are left and wall the minimum cut
-# that leaves the horse the largest region (FastGrid.far_cut). That completion is a
-# real enclosure, so every scored state is also a candidate answer. States whose min
-# cut needs more walls than remain, or whose bound can't beat the best, are dropped.
-# At most k levels of at most width * (path length) children, so it runs in
-# polynomial time but can miss the optimum.
 
 def beam_search(p, width=50, max_nodes=None, time_limit=None):
     g = FastGrid(p)
@@ -581,7 +530,7 @@ def dfs(p, max_nodes=None, time_limit=None):
         if not escaped:
             if len(region) > best_score:
                 best_score, best_walls = len(region), set(walls)
-            continue                             # more walls only shrink it
+            continue                      
         if len(walls) == p.k:
             continue
         for child in successors(p, walls):
@@ -610,15 +559,15 @@ def best_first(p, heuristic, max_nodes=None, time_limit=None):
     start = frozenset()
     region, escaped = reachable(p, start)
     total = len(region)
-    tie = itertools.count()                      # FIFO among equal f values
+    tie = itertools.count()                    
     frontier = [(heuristic(p, region, escaped), next(tie), start)]
-    seen = {start}               # g depends only on the state, so dedupe on generation
+    seen = {start}              
     budget = Budget(max_nodes, time_limit)
     while frontier:
         _, _, walls = heapq.heappop(frontier)
-        budget.tick(None)                        # no enclosure found yet
+        budget.tick(None)                     
         region, escaped = reachable(p, walls)
-        if not escaped:                          # goal test on pop -> optimal
+        if not escaped:                         
             return len(region), set(walls), budget.nodes
         if len(walls) == p.k:
             continue
@@ -630,7 +579,7 @@ def best_first(p, heuristic, max_nodes=None, time_limit=None):
             g = total - len(child_region)
             heapq.heappush(frontier, (g + heuristic(p, child_region, child_escaped),
                                       next(tie), child))
-    return 0, None, budget.nodes                 # no enclosure possible
+    return 0, None, budget.nodes                
 
 
 def ucs(p, max_nodes=None, time_limit=None):
